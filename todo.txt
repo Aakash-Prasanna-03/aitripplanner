@@ -1,0 +1,5 @@
+check if gemini api is using the tools data and user input to create itinery
+
+how are inputs being used and how are the suggestions being given, optimize
+
+create a update itinery by chatting with the ai option

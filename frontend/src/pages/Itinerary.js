@@ -46,6 +46,7 @@ import axios from 'axios';
 import API_ENDPOINTS from '../config/api';
 import { format } from 'date-fns';
 import PlaceholderImage from '../components/PlaceholderImage';
+import AutonomousAgentInsights from '../components/AutonomousAgentInsights';
 
 // Create motion components
 const MotionBox = motion.create(Box);
@@ -68,11 +69,6 @@ const foodPreferences = [
   { value: 'vegan', label: 'Vegan 🥗' },
 ];
 
-const budgetOptions = [
-  { value: 'budget-friendly', label: 'Budget-friendly' },
-  { value: 'mid-range', label: 'Mid-range' },
-  { value: 'luxury', label: 'Luxury' },
-];
 
 const travelStyleOptions = [
   { value: 'fast-paced', label: 'Fast-paced' },
@@ -82,18 +78,6 @@ const travelStyleOptions = [
 
 const steps = ['Destination', 'Dates & Travelers', 'Preferences', 'Review'];
 
-const getBudgetLevel = (budget) => {
-  switch (budget) {
-    case 'budget-friendly':
-      return 'budget-friendly';
-    case 'mid-range':
-      return 'mid-range';
-    case 'luxury':
-      return 'luxury';
-    default:
-      return 'mid-range';
-  }
-};
 
 const getPlaceholderDescription = (type, name) => {
   switch (type) {
@@ -123,7 +107,6 @@ const Itinerary = () => {
     endDate: null,
     numTravelers: 1,
     interests: [],
-    budget: 'mid-range',
     travelStyle: 'relaxed',
     foodPreference: 'not-specified',
     placesToVisit: [],
@@ -147,7 +130,6 @@ const Itinerary = () => {
           endDate: new Date(parsedItinerary.endDate),
           numTravelers: parsedItinerary.numTravelers || 1,
           interests: parsedItinerary.interests || [],
-          budget: parsedItinerary.budget || 'mid-range',
           travelStyle: parsedItinerary.travelStyle || 'relaxed',
           foodPreference: parsedItinerary.foodPreference || 'not-specified',
           placesToVisit: parsedItinerary.placesToVisit || []
@@ -169,7 +151,6 @@ const Itinerary = () => {
       endDate: null,
       numTravelers: 1,
       interests: [],
-      budget: 'mid-range',
       travelStyle: 'relaxed',
       foodPreference: 'not-specified',
       placesToVisit: [],
@@ -558,20 +539,6 @@ const Itinerary = () => {
               </Select>
             </FormControl>
             <FormControl fullWidth margin="normal">
-              <InputLabel>Budget</InputLabel>
-              <Select
-                value={formData.budget}
-                onChange={handleChange('budget')}
-                label="Budget"
-              >
-                {budgetOptions.map((option) => (
-                  <MenuItem key={option.value} value={option.value}>
-                    {option.label}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            <FormControl fullWidth margin="normal">
               <InputLabel>Travel Style</InputLabel>
               <Select
                 value={formData.travelStyle}
@@ -656,14 +623,6 @@ const Itinerary = () => {
                 </Grid>
                 <Grid item xs={12} sm={6}>
                   <Typography variant="subtitle1" color="text.secondary">
-                    Budget
-                  </Typography>
-                  <Typography variant="body1">
-                    {budgetOptions.find((opt) => opt.value === formData.budget)?.label}
-                  </Typography>
-                </Grid>
-                <Grid item xs={12} sm={6}>
-                  <Typography variant="subtitle1" color="text.secondary">
                     Travel Style
                   </Typography>
                   <Typography variant="body1">
@@ -726,6 +685,11 @@ const Itinerary = () => {
         <Typography variant="subtitle1" color="text.secondary" gutterBottom>
           {format(new Date(itinerary.startDate), 'MMMM d, yyyy')} - {format(new Date(itinerary.endDate), 'MMMM d, yyyy')}
         </Typography>
+
+        {/* Autonomous Agent Insights */}
+        {itinerary.autonomousAgent && (
+          <AutonomousAgentInsights agentData={itinerary.autonomousAgent} />
+        )}
 
         <Divider sx={{ my: 3 }} />
 

@@ -139,19 +139,6 @@ const SavedTrips = () => {
                     size="small"
                     sx={{ mr: 1 }}
                   />
-                  {trip.budget && (
-                    <Chip
-                      label={trip.budget}
-                      size="small"
-                      color={
-                        trip.budget === 'luxury'
-                          ? 'error'
-                          : trip.budget === 'mid-range'
-                          ? 'primary'
-                          : 'success'
-                      }
-                    />
-                  )}
                 </Box>
               </CardContent>
               <CardActions>
@@ -177,4 +164,4 @@ const SavedTrips = () => {
   );
 };
 
-export default SavedTrips; 
+export default SavedTrips;

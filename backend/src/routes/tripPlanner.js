@@ -3,10 +3,16 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 const axios = require('axios');
 const express = require('express');
 
+// Import the new AutonomousTripAgent
+const AutonomousTripAgent = require('../agents/AutonomousTripAgent');
+
 const router = express.Router();
 
 // Initialize Gemini API
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+
+// Initialize Autonomous Trip Agent
+const autonomousAgent = new AutonomousTripAgent();
 
 // Google Places API configuration
 const GOOGLE_PLACES_API_KEY = process.env.GOOGLE_PLACES_API_KEY;
@@ -19,7 +25,6 @@ const tripPlanSchema = Joi.object({
   endDate: Joi.date().iso().min(Joi.ref('startDate')).required(),
   numTravelers: Joi.number().integer().min(1).required(),
   interests: Joi.array().items(Joi.string()).min(1).required(),
-  budget: Joi.string().valid('budget-friendly', 'mid-range', 'luxury').optional(),
   travelStyle: Joi.string().valid('fast-paced', 'relaxed', 'family-friendly').optional(),
   foodPreference: Joi.string().valid('veg', 'non-veg', 'vegan', 'not-specified').optional(),
   placesToVisit: Joi.array().items(Joi.string()).optional()
@@ -91,25 +96,67 @@ const getPlaceDetails = async (placeName, location) => {
   }
 };
 
-// Generate prompt for Gemini API
-const generatePrompt = (tripDetails) => {
-  const budgetLevel = tripDetails.budget || 'mid-range';
+// Generate enhanced prompt for Gemini API with autonomous agent insights
+const generateEnhancedPrompt = (tripDetails, agentInsights) => {
+  
+  // Add autonomous agent insights to the prompt
+  let insightsSection = '';
+  if (agentInsights) {
+    insightsSection = '\n\nAUTONOMOUS AGENT INSIGHTS:\n';
+    
+    if (agentInsights.weatherSummary) {
+      insightsSection += `WEATHER CONSIDERATIONS: ${agentInsights.weatherSummary}\n`;
+    }
+    
+    if (agentInsights.crowdStrategy) {
+      insightsSection += `CROWD OPTIMIZATION: ${agentInsights.crowdStrategy}\n`;
+    }
+    
+    if (agentInsights.eventSummary) {
+      insightsSection += `LOCAL EVENTS: ${agentInsights.eventSummary}\n`;
+    }
+    
+    if (agentInsights.budgetConsiderations) {
+      insightsSection += `BUDGET CONSIDERATIONS: ${agentInsights.budgetConsiderations}\n`;
+    }
+    
+    if (agentInsights.overallStrategy) {
+      insightsSection += `OVERALL STRATEGY: ${agentInsights.overallStrategy}\n`;
+    }
+    
+    // Add high-priority recommendations
+    if (agentInsights.decisionHistory && agentInsights.decisionHistory.length > 0) {
+      const latestDecisions = agentInsights.decisionHistory[agentInsights.decisionHistory.length - 1];
+      if (latestDecisions.decisions) {
+        const highPriorityDecisions = Object.values(latestDecisions.decisions)
+          .flat()
+          .filter(d => d.priority === 'high');
+        
+        if (highPriorityDecisions.length > 0) {
+          insightsSection += 'HIGH PRIORITY RECOMMENDATIONS:\n';
+          highPriorityDecisions.forEach(decision => {
+            insightsSection += `- ${decision.action}: ${decision.reason}\n`;
+          });
+        }
+      }
+    }
+  }
+
   return `Generate a detailed, day-by-day travel itinerary for a trip to ${tripDetails.destination} 
   from ${tripDetails.startDate} to ${tripDetails.endDate} for ${tripDetails.numTravelers} people. 
   The travelers are interested in ${tripDetails.interests.join(', ')}. 
-  Their budget is ${budgetLevel}. 
   ${tripDetails.travelStyle ? `They prefer a ${tripDetails.travelStyle} travel style.` : ''}
   ${tripDetails.foodPreference ? `They prefer ${tripDetails.foodPreference} food.` : ''}
   ${tripDetails.placesToVisit && tripDetails.placesToVisit.length > 0 ? 
-    `They specifically want to visit these places: ${tripDetails.placesToVisit.join(', ')}.` : ''}
+    `They specifically want to visit these places: ${tripDetails.placesToVisit.join(', ')}.` : ''}${insightsSection}
 
   For each day, include morning, lunch, afternoon, and evening activities, including specific locations and brief descriptions.
   Also, provide a few general travel tips for ${tripDetails.destination}.
   
-  IMPORTANT: Suggest EXACTLY THREE hotels in the ${budgetLevel} price range. Each hotel MUST be ${budgetLevel} level.
+  IMPORTANT: Suggest EXACTLY THREE hotels. 
   For each hotel, include:
   - Name
-  - Price range (must be ${budgetLevel})
+  - Price range
   - Brief description
   - Location
   - Website URL if available
@@ -138,7 +185,7 @@ const generatePrompt = (tripDetails) => {
     "hotels": [
       {
         "name": "string",
-        "priceRange": "${budgetLevel}",
+        "priceRange": "string",
         "description": "string",
         "location": "string",
         "website": "string (optional)"
@@ -148,21 +195,15 @@ const generatePrompt = (tripDetails) => {
 };
 
 // Add validation for hotels
-const validateHotels = (hotels, budgetLevel) => {
+const validateHotels = (hotels) => {
   if (!hotels || !Array.isArray(hotels) || hotels.length !== 3) {
-    throw new Error(`Expected exactly 3 hotels for ${budgetLevel} budget level`);
+    throw new Error(`Expected exactly 3 hotels`);
   }
-
-  hotels.forEach((hotel, index) => {
-    if (hotel.priceRange !== budgetLevel) {
-      throw new Error(`Hotel ${index + 1} price range (${hotel.priceRange}) does not match requested budget level (${budgetLevel})`);
-    }
-  });
 
   return hotels;
 };
 
-// Route handler
+// Enhanced route handler with autonomous agent
 const planTrip = async (req, res) => {
   try {
     // Validate input
@@ -171,22 +212,44 @@ const planTrip = async (req, res) => {
       return res.status(400).json({ error: 'Invalid input', details: error.details[0].message });
     }
 
-    // Generate prompt
-    const prompt = generatePrompt(value);
+    console.log('🚀 Starting enhanced trip planning with autonomous agent...');
 
-    // Call Gemini API
+    // Step 1: Process with autonomous agent
+    let agentResult = null;
+    let agentInsights = null;
+    
+    try {
+      console.log('🤖 Processing with autonomous agent...');
+      agentResult = await autonomousAgent.processRequest(value);
+      agentInsights = agentResult.insights;
+      
+      console.log('✅ Autonomous agent processing completed');
+      console.log(`📊 Agent confidence score: ${agentResult.confidenceScore}%`);
+      console.log(`🛠️ Tools used: ${agentResult.toolsUsed.join(', ')}`);
+      
+    } catch (agentError) {
+      console.error('⚠️ Autonomous agent processing failed:', agentError.message);
+      console.log('🔄 Falling back to standard Gemini processing...');
+      // Continue with standard processing if agent fails
+    }
+
+    // Step 2: Generate enhanced prompt with agent insights
+    const prompt = generateEnhancedPrompt(value, agentInsights);
+
+    // Step 3: Call Gemini API
+    console.log('🧠 Calling Gemini API with enhanced prompt...');
     const model = genAI.getGenerativeModel({ model: "models/gemini-2.0-flash" });
     const result = await model.generateContent(prompt);
     const response = await result.response;
     const text = response.text();
 
-    // Parse the response
+    // Step 4: Parse the response
     try {
       const cleanText = text.replace(/```json|```/g, '').trim();
       const itinerary = JSON.parse(cleanText);
 
       // Validate hotels
-      itinerary.hotels = validateHotels(itinerary.hotels, value.budget);
+      itinerary.hotels = validateHotels(itinerary.hotels);
 
       // Get place details and images for each activity
       const enhancedItinerary = await Promise.all(
@@ -222,11 +285,26 @@ const planTrip = async (req, res) => {
         })
       );
 
-      res.json({
+      // Step 5: Prepare the final response with autonomous agent insights
+      const finalResponse = {
         ...itinerary,
         itinerary: enhancedItinerary,
         hotels: enhancedHotels
-      });
+      };
+
+      // Add autonomous agent insights if available
+      if (agentResult) {
+        finalResponse.autonomousAgent = {
+          confidenceScore: agentResult.confidenceScore,
+          insights: agentInsights,
+          toolsUsed: agentResult.toolsUsed,
+          decisionHistory: agentResult.decisionHistory,
+          recommendations: extractAgentRecommendations(agentResult)
+        };
+      }
+
+      console.log('🎉 Enhanced trip planning completed successfully');
+      res.json(finalResponse);
     } catch (parseError) {
       console.error('Error parsing Gemini API response:', parseError);
       console.error('Raw response:', text);
@@ -243,6 +321,28 @@ const planTrip = async (req, res) => {
       details: error.message
     });
   }
+};
+
+// Extract actionable recommendations from agent results
+const extractAgentRecommendations = (agentResult) => {
+  const recommendations = [];
+  
+  if (agentResult.decisionHistory && agentResult.decisionHistory.length > 0) {
+    const latestDecisions = agentResult.decisionHistory[agentResult.decisionHistory.length - 1];
+    
+    if (latestDecisions.decisions) {
+      Object.values(latestDecisions.decisions).flat().forEach(decision => {
+        recommendations.push({
+          type: decision.type,
+          action: decision.action,
+          reason: decision.reason,
+          priority: decision.priority
+        });
+      });
+    }
+  }
+  
+  return recommendations;
 };
 
 // Add place search route
@@ -294,7 +394,7 @@ router.get('/places/search', async (req, res) => {
   }
 });
 
-// Predefined trips data
+// Predefined trips data (unchanged)
 const predefinedTrips = {
   'paris-adventure': {
     tripId: 'paris-adventure',
@@ -471,431 +571,6 @@ const predefinedTrips = {
       'Consider purchasing a Paris Visite travel card for unlimited public transport',
       'Book airport transfers in advance for convenience',
       'Check flight schedules and book tickets early for better prices'
-    ]
-  },
-  'tokyo-explorer': {
-    tripId: 'tokyo-explorer',
-    destination: 'Tokyo, Japan',
-    duration: 7, // Fixed 7-day duration
-    numTravelers: 2,
-    interests: ['Culture', 'Food', 'Technology', 'Shopping'],
-    budget: 'mid-range',
-    travelStyle: 'fast-paced',
-    foodPreference: 'not-specified',
-    itinerary: [
-      {
-        day: 1,
-        activities: [
-          {
-            timeOfDay: 'Morning',
-            location: 'Flight to Tokyo',
-            description: 'Departure flight to Tokyo Narita International Airport (NRT)',
-            notes: 'Arrive at the airport 3 hours before departure'
-          },
-          {
-            timeOfDay: 'Evening',
-            location: 'Arrival in Tokyo',
-            description: 'Arrive at Tokyo Narita International Airport (NRT)',
-            notes: 'Take the Narita Express or limousine bus to your hotel'
-          }
-        ]
-      },
-      {
-        day: 2,
-        activities: [
-          {
-            timeOfDay: 'Morning',
-            location: 'Senso-ji Temple',
-            description: 'Start your Tokyo adventure at the oldest Buddhist temple in Tokyo.',
-            notes: 'Visit early morning to avoid crowds'
-          },
-          {
-            timeOfDay: 'Lunch',
-            location: 'Asakusa',
-            description: 'Explore the traditional district of Asakusa and enjoy authentic Japanese cuisine.',
-            notes: 'Try the local street food and tempura restaurants'
-          },
-          {
-            timeOfDay: 'Afternoon',
-            location: 'Tokyo Skytree',
-            description: 'Visit the tallest structure in Japan for panoramic views of Tokyo.',
-            notes: 'Book tickets in advance for better prices'
-          },
-          {
-            timeOfDay: 'Evening',
-            location: 'Odaiba',
-            description: 'Experience the futuristic entertainment district of Odaiba.',
-            notes: 'Great for shopping and dining with a view'
-          }
-        ]
-      },
-      {
-        day: 3,
-        activities: [
-          {
-            timeOfDay: 'Morning',
-            location: 'Tsukiji Outer Market',
-            description: 'Explore the famous fish market and enjoy fresh sushi for breakfast.',
-            notes: 'Arrive early for the best selection'
-          },
-          {
-            timeOfDay: 'Lunch',
-            location: 'Ginza',
-            description: 'Visit Tokyo\'s upscale shopping district and enjoy lunch at a high-end restaurant.',
-            notes: 'Many department stores have excellent food halls'
-          },
-          {
-            timeOfDay: 'Afternoon',
-            location: 'Imperial Palace',
-            description: 'Tour the beautiful gardens of the Imperial Palace.',
-            notes: 'Book guided tours in advance'
-          },
-          {
-            timeOfDay: 'Evening',
-            location: 'Shibuya',
-            description: 'Experience the famous Shibuya Crossing and vibrant nightlife.',
-            notes: 'Visit the Hachiko statue and enjoy the neon lights'
-          }
-        ]
-      },
-      {
-        day: 4,
-        activities: [
-          {
-            timeOfDay: 'Morning',
-            location: 'Asakusa',
-            description: 'Visit the traditional district of Asakusa and explore its local markets.',
-            notes: 'Try the local street food and souvenirs'
-          },
-          {
-            timeOfDay: 'Lunch',
-            location: 'Ginza',
-            description: 'Visit Tokyo\'s upscale shopping district and enjoy lunch at a high-end restaurant.',
-            notes: 'Many department stores have excellent food halls'
-          },
-          {
-            timeOfDay: 'Afternoon',
-            location: 'Ueno',
-            description: 'Visit the Ueno Royal Museum and enjoy the art collections.',
-            notes: 'Free entry on weekends'
-          },
-          {
-            timeOfDay: 'Evening',
-            location: 'Shinjuku',
-            description: 'Explore the vibrant nightlife of Shinjuku and visit a local izakaya.',
-            notes: 'Try the local specialties and trendy bars'
-          }
-        ]
-      },
-      {
-        day: 5,
-        activities: [
-          {
-            timeOfDay: 'Morning',
-            location: 'Akihabara',
-            description: 'Visit the electronics and anime district of Akihabara.',
-            notes: 'Explore the many shops and arcades'
-          },
-          {
-            timeOfDay: 'Lunch',
-            location: 'Kanda',
-            description: 'Enjoy lunch in the historic Kanda district and visit the local shrine.',
-            notes: 'Try the local specialties and traditional sweets'
-          },
-          {
-            timeOfDay: 'Afternoon',
-            location: 'Tokyo Station',
-            description: 'Visit Tokyo Station and explore its architecture and local markets.',
-            notes: 'Try the local food and souvenirs'
-          },
-          {
-            timeOfDay: 'Evening',
-            location: 'Shibuya',
-            description: 'Experience the famous Shibuya Crossing and vibrant nightlife.',
-            notes: 'Visit the Hachiko statue and enjoy the neon lights'
-          }
-        ]
-      },
-      {
-        day: 6,
-        activities: [
-          {
-            timeOfDay: 'Morning',
-            location: 'Hakone',
-            description: 'Take a scenic train ride to Hakone and enjoy the natural beauty.',
-            notes: 'Visit the Hakone Shrine and Lake Ashi'
-          },
-          {
-            timeOfDay: 'Lunch',
-            location: 'Odawara',
-            description: 'Enjoy lunch in the charming town of Odawara and visit the local shrine.',
-            notes: 'Try the local specialties and traditional sweets'
-          },
-          {
-            timeOfDay: 'Afternoon',
-            location: 'Tobu Railway Museum',
-            description: 'Visit the Tobu Railway Museum and learn about Japanese railway history.',
-            notes: 'Free entry on weekends'
-          },
-          {
-            timeOfDay: 'Evening',
-            location: 'Shinkansen',
-            description: 'Take a Shinkansen bullet train to Kyoto.',
-            notes: 'Enjoy the high-speed train journey'
-          }
-        ]
-      },
-      {
-        day: 7,
-        activities: [
-          {
-            timeOfDay: 'Morning',
-            location: 'Kyoto',
-            description: 'Start your day in Kyoto and visit the famous Fushimi Inari Shrine.',
-            notes: 'Try to visit early in the morning to avoid crowds'
-          },
-          {
-            timeOfDay: 'Lunch',
-            location: 'Pontocho',
-            description: 'Enjoy lunch in the charming Pontocho district and visit the local shrine.',
-            notes: 'Try the local specialties and traditional sweets'
-          },
-          {
-            timeOfDay: 'Afternoon',
-            location: 'Kinkaku-ji',
-            description: 'Visit the Golden Pavilion and enjoy its unique architecture.',
-            notes: 'Free entry on weekends'
-          },
-          {
-            timeOfDay: 'Evening',
-            location: 'Arashiyama',
-            description: 'Enjoy a peaceful walk in the Arashiyama district and visit the local temples.',
-            notes: 'Try the local specialties and traditional sweets'
-          }
-        ]
-      },
-      {
-        day: 7,
-        activities: [
-          {
-            timeOfDay: 'Morning',
-            location: 'Hotel Check-out',
-            description: 'Check out from your hotel and store luggage if needed',
-            notes: 'Most hotels offer luggage storage service'
-          },
-          {
-            timeOfDay: 'Afternoon',
-            location: 'Last-minute Shopping',
-            description: 'Visit Ginza or other shopping areas for souvenirs',
-            notes: 'Don\'t forget to get your tax-free shopping documents'
-          },
-          {
-            timeOfDay: 'Evening',
-            location: 'Flight Home',
-            description: 'Transfer to Narita International Airport (NRT) for your return flight',
-            notes: 'Arrive at the airport 3 hours before departure'
-          }
-        ]
-      }
-    ],
-    hotels: [
-      {
-        name: 'The Peninsula Tokyo',
-        priceRange: 'mid-range',
-        description: 'Luxury hotel in the heart of Marunouchi district',
-        location: '1-8-1 Yurakucho, Chiyoda-ku, Tokyo 100-0006',
-        website: 'https://www.peninsula.com/en/tokyo'
-      },
-      {
-        name: 'Mandarin Oriental Tokyo',
-        priceRange: 'mid-range',
-        description: 'Five-star hotel in the Nihonbashi district',
-        location: '2-1-1 Nihonbashi Muromachi, Chuo-ku, Tokyo 103-8328',
-        website: 'https://www.mandarinoriental.com/tokyo'
-      },
-      {
-        name: 'Park Hotel Tokyo',
-        priceRange: 'mid-range',
-        description: 'Art-focused hotel in the Shiodome district',
-        location: '1-7-1 Higashi-Shimbashi, Minato-ku, Tokyo 105-7227',
-        website: 'https://www.parkhoteltokyo.com/'
-      }
-    ],
-    generalTips: [
-      'Purchase a Japan Rail Pass before arriving in Japan',
-      'Get a Suica or Pasmo card for convenient public transportation',
-      'Learn basic Japanese phrases for better interaction with locals',
-      'Carry cash as many places don\'t accept credit cards',
-      'Download offline maps and translation apps'
-    ]
-  },
-  'bali-paradise': {
-    tripId: 'bali-paradise',
-    destination: 'Bali, Indonesia',
-    duration: 5, // Fixed 5-day duration
-    numTravelers: 2,
-    interests: ['Beach', 'Culture', 'Nature', 'Relaxation'],
-    budget: 'mid-range',
-    travelStyle: 'relaxed',
-    foodPreference: 'not-specified',
-    itinerary: [
-      {
-        day: 1,
-        activities: [
-          {
-            timeOfDay: 'Morning',
-            location: 'Flight to Bali',
-            description: 'Departure flight to Ngurah Rai International Airport (DPS)',
-            notes: 'Arrive at the airport 3 hours before departure'
-          },
-          {
-            timeOfDay: 'Evening',
-            location: 'Arrival in Bali',
-            description: 'Arrive at Ngurah Rai International Airport (DPS)',
-            notes: 'Take a taxi or arrange hotel transfer to your accommodation'
-          }
-        ]
-      },
-      {
-        day: 2,
-        activities: [
-          {
-            timeOfDay: 'Morning',
-            location: 'Ubud Monkey Forest',
-            description: 'Start your Bali adventure with a visit to the sacred monkey forest sanctuary.',
-            notes: 'Keep belongings secure from curious monkeys'
-          },
-          {
-            timeOfDay: 'Lunch',
-            location: 'Ubud Palace',
-            description: 'Explore the royal palace and enjoy traditional Balinese cuisine.',
-            notes: 'Try the local warungs for authentic food'
-          },
-          {
-            timeOfDay: 'Afternoon',
-            location: 'Tegallalang Rice Terraces',
-            description: 'Visit the famous rice terraces and learn about traditional farming methods.',
-            notes: 'Best photo opportunities in the morning or late afternoon'
-          },
-          {
-            timeOfDay: 'Evening',
-            location: 'Ubud Art Market',
-            description: 'Browse local crafts and souvenirs at the traditional market.',
-            notes: 'Remember to bargain for better prices'
-          }
-        ]
-      },
-      {
-        day: 3,
-        activities: [
-          {
-            timeOfDay: 'Morning',
-            location: 'Mount Batur',
-            description: 'Early morning hike to watch the sunrise from the volcano.',
-            notes: 'Start the hike around 4 AM for sunrise views'
-          },
-          {
-            timeOfDay: 'Lunch',
-            location: 'Kintamani',
-            description: 'Enjoy lunch with a view of the volcano and Lake Batur.',
-            notes: 'Try the local specialty, Babi Guling'
-          },
-          {
-            timeOfDay: 'Afternoon',
-            location: 'Tirta Empul Temple',
-            description: 'Visit the holy water temple and participate in the purification ritual.',
-            notes: 'Bring a change of clothes for the water ritual'
-          },
-          {
-            timeOfDay: 'Evening',
-            location: 'Ubud',
-            description: 'Relax with a traditional Balinese massage and spa treatment.',
-            notes: 'Book spa treatments in advance'
-          }
-        ]
-      },
-      {
-        day: 4,
-        activities: [
-          {
-            timeOfDay: 'Morning',
-            location: 'Sacred Monkey Forest Sanctuary',
-            description: 'Visit the Sacred Monkey Forest Sanctuary and see the playful monkeys.',
-            notes: 'Keep belongings secure from curious monkeys'
-          },
-          {
-            timeOfDay: 'Lunch',
-            location: 'Ubud',
-            description: 'Enjoy lunch in Ubud and explore its local markets.',
-            notes: 'Try the local specialties and traditional sweets'
-          },
-          {
-            timeOfDay: 'Afternoon',
-            location: 'Tegallalang Rice Terraces',
-            description: 'Visit the famous Tegallalang Rice Terraces and learn about traditional farming methods.',
-            notes: 'Best photo opportunities in the morning or late afternoon'
-          },
-          {
-            timeOfDay: 'Evening',
-            location: 'Ubud',
-            description: 'Enjoy a traditional Balinese dinner and watch a cultural dance performance.',
-            notes: 'Try the local specialties and traditional sweets'
-          }
-        ]
-      },
-      {
-        day: 5,
-        activities: [
-          {
-            timeOfDay: 'Morning',
-            location: 'Hotel Check-out',
-            description: 'Check out from your hotel and store luggage if needed',
-            notes: 'Most hotels offer luggage storage service'
-          },
-          {
-            timeOfDay: 'Afternoon',
-            location: 'Last-minute Shopping',
-            description: 'Visit local markets for souvenirs and gifts',
-            notes: 'Remember to bargain for better prices'
-          },
-          {
-            timeOfDay: 'Evening',
-            location: 'Flight Home',
-            description: 'Transfer to Ngurah Rai International Airport (DPS) for your return flight',
-            notes: 'Arrive at the airport 3 hours before departure'
-          }
-        ]
-      }
-    ],
-    hotels: [
-      {
-        name: 'Four Seasons Resort Bali at Sayan',
-        priceRange: 'mid-range',
-        description: 'Luxury resort in the heart of Ubud',
-        location: 'Sayan, Ubud, Bali 80571, Indonesia',
-        website: 'https://www.fourseasons.com/sayan/'
-      },
-      {
-        name: 'Hanging Gardens of Bali',
-        priceRange: 'mid-range',
-        description: 'Unique resort with private infinity pools',
-        location: 'Desa Buahan, Payangan, Ubud, Bali 80571, Indonesia',
-        website: 'https://www.hanginggardensofbali.com/'
-      },
-      {
-        name: 'Munduk Moding Plantation',
-        priceRange: 'mid-range',
-        description: 'Boutique resort with stunning views',
-        location: 'Banjar Dinas Asah, Desa Gobleg, Kecamatan Banjar, Buleleng, Bali 81152, Indonesia',
-        website: 'https://www.mundukmodingplantation.com/'
-      }
-    ],
-    generalTips: [
-      'Rent a scooter for convenient transportation',
-      'Respect local customs and dress modestly when visiting temples',
-      'Carry cash for small purchases and tips',
-      'Book popular activities and restaurants in advance',
-      'Be prepared for occasional rain showers'
     ]
   }
 };

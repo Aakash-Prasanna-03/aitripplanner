@@ -243,19 +243,6 @@ const Profile = () => {
                     size="small"
                     sx={{ mr: 1 }}
                   />
-                  {trip.budget && (
-                    <Chip
-                      label={trip.budget}
-                      size="small"
-                      color={
-                        trip.budget === 'luxury'
-                          ? 'error'
-                          : trip.budget === 'mid-range'
-                          ? 'primary'
-                          : 'success'
-                      }
-                    />
-                  )}
                 </Box>
               </CardContent>
               <Box sx={{ p: 2, pt: 0 }}>
@@ -278,4 +265,4 @@ const Profile = () => {
   );
 };
 
-export default Profile; 
+export default Profile;
